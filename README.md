@@ -30,7 +30,7 @@ It holds what the tutorial's §2 copies: the [pipeline](https://github.com/cyber
 | §8 Sample finding to the inbox | ✅ severity 8.0, one EventBridge invocation, one SNS delivery, 0 failed; the email arrived | Below |
 | Dependabot | ❌ then ✅: the `npm` placeholder failed (finding 9) | [Pull request #2](https://github.com/cyberpunk042/devsecops-startup-demo/pull/2); afterwards the `terraform` and `github_actions` jobs both succeeded |
 | GuardDuty plans the stack did not name | ✅ AI Protection on, AI Analyst off (finding 10) | [Pull request #3](https://github.com/cyberpunk042/devsecops-startup-demo/pull/3): plan 2 to add, apply 2 added |
-| Reads of the audit log recorded | ✅ S3 server access logs, the first file about 70 minutes after logging was turned on | Below |
+| Reads of the audit log recorded | ✅ one trail file read by `admin` at 20:34:07 appears in the access logs with its key, size and caller; the line arrived about 73 minutes later | Below |
 
 ### §7, the account after the apply
 
@@ -64,7 +64,26 @@ The trail bucket logs every request to `s3-access-logs-183603738914`, under `clo
   9  bucket settings   AWSServiceRoleForAccessAnalyzer    Access Analyzer's scan
 ```
 
-READ_TEST_PLACEHOLDER
+### Read test: one trail file, read on purpose
+
+The access logs only matter if they record someone reading the trail. To check, `admin` read one trail file on purpose and then waited for the matching line.
+
+1. At 20:34:06 `admin` listed the trail prefix (`aws s3api list-objects-v2`). At 20:34:07 it read one file (`aws s3api get-object`): `183603738914_CloudTrail_ca-central-1_20261221T1910Z_y3tkJxUPkJaEsKD3.json.gz`, 8703 bytes, encrypted with the trail's KMS key.
+2. The line for that read was in log file `2026-12-21-00-00-00-379407F26898EEDE`, written to the access-log bucket at 21:47:01. That is about 73 minutes after the read. Lines that arrive this late are normal: AWS calls server access logging "best effort".
+3. Fields of the line:
+
+| Field | Value |
+|---|---|
+| Time | `[21/Dec/2026:20:34:07 +0000]` |
+| Requester | `arn:aws:iam::183603738914:user/admin` |
+| Operation | `REST.GET.OBJECT` |
+| Key | `AWSLogs/183603738914/CloudTrail/ca-central-1/2026/12/21/183603738914_CloudTrail_ca-central-1_20261221T1910Z_y3tkJxUPkJaEsKD3.json.gz` |
+| Status, bytes sent | `200`, `8703` |
+| User agent | `aws-cli/2.44.5 … md/command#s3api.get-object` |
+
+So a person who reads the audit trail leaves a record of it: who, what file, when and how many bytes.
+
+Only one other file read appears, at 20:34:00. That was an earlier `admin` read of the zero-byte folder marker `AWSLogs/183603738914/CloudTrail/`, a mistake on my part that was then redone on a real file. Up to the latest request logged (20:59:06), there are no other reads.
 
 ---
 
