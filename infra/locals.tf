@@ -10,6 +10,7 @@ locals {
   names = {
     trail         = "account-trail"
     trail_bucket  = "cloudtrail-${var.account_id}"
+    access_logs   = "s3-access-logs-${var.account_id}"
     key_alias     = "alias/security-baseline"
     alerts_topic  = "security-alerts"
     findings_rule = "guardduty-findings"
@@ -19,4 +20,5 @@ locals {
 
   trail_arn        = "arn:${local.partition}:cloudtrail:${var.region}:${local.account_id}:trail/${local.names.trail}"
   trail_bucket_arn = "arn:${local.partition}:s3:::${local.names.trail_bucket}"
+  access_logs_arn  = "arn:${local.partition}:s3:::${local.names.access_logs}"
 }

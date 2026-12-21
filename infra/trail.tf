@@ -28,12 +28,11 @@ resource "aws_cloudtrail" "account" {
   depends_on = [aws_s3_bucket_policy.trail]
 }
 
-# Accepted: no S3 server access logs for the log bucket itself. They would
-# need yet another bucket, and every change to this one is already a
-# management event in the trail it holds.
-#trivy:ignore:AWS-0089
+# Changes to this bucket are management events in the trail it holds, but
+# reading a log file is a data event, which the trail does not record. S3
+# server access logs (access-logs.tf) record who read or copied the audit
+# log.
 resource "aws_s3_bucket" "trail" {
-  #checkov:skip=CKV_AWS_18:No access logs for the log bucket: changes to it are management events in the trail itself (see above).
   #checkov:skip=CKV_AWS_144:No cross-region copy at this size; the logs exist once, versioned. DevSecOps · Scale-up moves them to an Object Lock archive.
   #checkov:skip=CKV2_AWS_62:No consumer for object events: CloudTrail writes a file every few minutes.
   bucket = local.names.trail_bucket
@@ -41,6 +40,21 @@ resource "aws_s3_bucket" "trail" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+resource "aws_s3_bucket_logging" "trail" {
+  bucket        = aws_s3_bucket.trail.id
+  target_bucket = aws_s3_bucket.access_logs.id
+  target_prefix = "${local.names.trail_bucket}/"
+
+  # Keys grouped by day, so a question about one day lists one prefix.
+  target_object_key_format {
+    partitioned_prefix {
+      partition_date_source = "EventTime"
+    }
+  }
+
+  depends_on = [aws_s3_bucket_policy.access_logs]
 }
 
 resource "aws_s3_bucket_public_access_block" "trail" {
