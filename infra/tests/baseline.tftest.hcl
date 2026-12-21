@@ -189,8 +189,8 @@ run "every_guardduty_plan_is_explicit" {
   command = apply
 
   assert {
-    condition     = length(aws_guardduty_detector_feature.this) == 6 && aws_guardduty_detector_feature.this["RUNTIME_MONITORING"].status == "DISABLED"
-    error_message = "All six plans are managed; Runtime Monitoring (agent, per-vCPU billing) is off by default."
+    condition     = length(aws_guardduty_detector_feature.this) == 8 && aws_guardduty_detector_feature.this["RUNTIME_MONITORING"].status == "DISABLED" && aws_guardduty_detector_feature.this["AI_PROTECTION"].status == "ENABLED" && aws_guardduty_detector_feature.this["AI_ANALYST"].status == "DISABLED"
+    error_message = "All eight plans are managed; Runtime Monitoring (agent, per-vCPU billing) and AI Analyst (preview) are off by default."
   }
   assert {
     condition     = aws_guardduty_detector.this.enable
