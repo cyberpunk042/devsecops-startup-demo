@@ -26,6 +26,7 @@ locals {
     analyzer   = "arn:${local.partition}:access-analyzer:${var.region}:${local.account_id}"
   }
   trail_bucket_arn = "arn:${local.partition}:s3:::${local.baseline.trail_bucket}"
+  access_logs_arn  = "arn:${local.partition}:s3:::${local.baseline.access_logs}"
 
   # One trust policy per role, for exact subjects only: a new branch or
   # environment never inherits access by accident. Kept as locals so the
@@ -84,6 +85,13 @@ locals {
       Effect   = "Allow"
       Action   = "s3:*"
       Resource = [local.trail_bucket_arn, "${local.trail_bucket_arn}/*"]
+    },
+    {
+      # Where S3 delivers the trail bucket's access logs (../access-logs.tf).
+      Sid      = "AccessLogBucket"
+      Effect   = "Allow"
+      Action   = "s3:*"
+      Resource = [local.access_logs_arn, "${local.access_logs_arn}/*"]
     },
     {
       Sid      = "AccountPublicAccessBlock"

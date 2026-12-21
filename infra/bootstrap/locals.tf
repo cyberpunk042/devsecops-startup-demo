@@ -11,6 +11,7 @@ locals {
   baseline = {
     trail         = "account-trail"
     trail_bucket  = "cloudtrail-${var.account_id}"
+    access_logs   = "s3-access-logs-${var.account_id}"
     key_alias     = "alias/security-baseline"
     alerts_topic  = "security-alerts"
     findings_rule = "guardduty-findings"
