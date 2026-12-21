@@ -1,0 +1,8 @@
+# Extends Gitleaks' default rules. Add allowlists for known test fixtures
+# here, narrowly (path + regex), with a comment saying why.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Test fixtures with fake credentials"
+paths = ['''(^|/)testdata/''', '''\.snap$''']

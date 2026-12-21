@@ -1,0 +1,18 @@
+# Dependabot *security updates* (Settings → Code security) open fix PRs for
+# vulnerable dependencies on every plan, including private repositories.
+# This file adds scheduled *version updates* so fixes stay small and routine.
+version: 2
+updates:
+  - package-ecosystem: npm # repeat per ecosystem you use (pip, gomod, maven…)
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    groups:
+      actions: { patterns: ["*"] }

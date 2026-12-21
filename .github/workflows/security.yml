@@ -1,0 +1,220 @@
+# =============================================================================
+# DevSecOps — Startup tier: free security gates for any repository
+#
+#   secrets        Gitleaks over the commits of this event
+#   sast           Semgrep Community Edition; PRs: only findings they introduce
+#   dependencies   OSV-Scanner; PRs: fail on vulnerabilities they introduce;
+#                  main / weekly: full inventory report
+#   iac            Trivy misconfiguration scan (Dockerfile, Kubernetes, Terraform…)
+#   security-gate  single required check
+#
+# Works on PRIVATE repositories without GitHub Code Security: every tool gates
+# on its own exit code and reports through job annotations and summaries, not
+# through code scanning (SARIF upload needs Code Security on private repos).
+#
+# Branch protection / ruleset: require ONLY the "security-gate" check.
+# Every action is pinned to a full commit SHA; binaries by version + SHA-256.
+# =============================================================================
+name: security
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 6 * * 1" # Mondays: new advisories for unchanged dependencies
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  OSV_VERSION: "2.7.1"
+  OSV_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+  SEMGREP_VERSION: "1.189.0"
+  TRIVY_VERSION: v0.77.0
+
+jobs:
+  secrets:
+    name: Secrets (Gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks (checksum-verified)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/gitleaks.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tgz" | sha256sum --check --strict -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Scan
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # PR: the PR's commits. Push: the pushed commits. Schedule/manual:
+          # the whole history (catches anything that slipped through).
+          range=""
+          case "$EVENT" in
+            pull_request) range="${PR_BASE}..HEAD" ;;
+            push) [[ ! "$PUSH_BEFORE" =~ ^0+$ ]] && range="${PUSH_BEFORE}..HEAD" ;;
+          esac
+          args=(git --redact --no-banner --exit-code 1)
+          [[ -n "$range" ]] && args+=(--log-opts="$range")
+          [[ -f .gitleaks.toml ]] && args+=(--config .gitleaks.toml)
+          echo "Scanning: ${range:-full history}"
+          gitleaks "${args[@]}" .
+
+  sast:
+    name: SAST (Semgrep CE)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # baseline comparison needs the merge base
+          persist-credentials: false
+
+      - name: Install Semgrep
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/pip" install --disable-pip-version-check --quiet "semgrep==${SEMGREP_VERSION}"
+          echo "$RUNNER_TEMP/semgrep/bin" >> "$GITHUB_PATH"
+
+      - name: Scan
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          args=(scan --metrics=off --disable-version-check --timeout 300
+                --config p/default --json-output=semgrep.json)
+          [[ -d .semgrep ]] && args+=(--config .semgrep)
+          # On PRs, report only what the PR introduces (existing debt is
+          # tracked in the weekly run, not used to block unrelated work).
+          if [[ -n "$PR_BASE" ]]; then
+            args+=(--baseline-commit "$(git merge-base "$PR_BASE" HEAD)")
+          fi
+          semgrep "${args[@]}" .
+
+      - name: Gate on ERROR severity
+        run: |
+          set -euo pipefail
+          jq -r '.results[] | "::\(if .extra.severity == "ERROR" then "error" else "warning" end) file=\(.path),line=\(.start.line),title=\(.check_id)::\(.extra.message | gsub("\n"; " ") | .[0:300])"' semgrep.json
+          n=$(jq '[.results[] | select(.extra.severity == "ERROR")] | length' semgrep.json)
+          echo "Semgrep: ${n} ERROR-severity finding(s)"
+          [[ "$n" -eq 0 ]]
+
+  dependencies:
+    name: Dependencies (OSV-Scanner)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # PRs scan the base commit too
+          persist-credentials: false
+
+      - name: Install osv-scanner (checksum-verified)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/bin/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SHA256}  $RUNNER_TEMP/bin/osv-scanner" | sha256sum --check --strict -
+          chmod +x "$RUNNER_TEMP/bin/osv-scanner"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Scan
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # scan DIR OUTPUT — exit 0 (clean) and 1 (vulnerabilities) are results;
+          # anything else is a tool failure and must not pass silently.
+          scan() {
+            local rc=0
+            osv-scanner scan source --recursive --allow-no-lockfiles \
+              --format json --output-file "$2" "$1" || rc=$?
+            if ((rc > 1)); then echo "::error::osv-scanner failed (${rc}) on $1"; exit "$rc"; fi
+          }
+          scan . head.json
+          if [[ -n "$PR_BASE" ]]; then
+            git worktree add --detach "$RUNNER_TEMP/base" "$(git merge-base "$PR_BASE" HEAD)"
+            scan "$RUNNER_TEMP/base" base.json
+            ./scripts/osv-new-vulns.sh base.json head.json
+          else
+            # main / weekly: full inventory, reported (Dependabot opens the fixes).
+            n=$(jq '[.results[]?.packages[]?.groups[]?] | length' head.json)
+            echo "Known vulnerabilities in the full inventory: ${n}"
+            if ((n > 0)); then
+              echo "::warning::${n} known vulnerabilities; see Dependabot alerts"
+              jq -r '.results[]?.packages[]? | select(.groups) | "| \(.package.ecosystem)/\(.package.name) | \(.package.version) | \([.groups[].ids[0]] | join(", ")) |"' head.json \
+                | { echo "| Package | Version | Advisories |"; echo "|---|---|---|"; cat; } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+  iac:
+    name: IaC & Dockerfile misconfiguration (Trivy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          format: table
+          exit-code: "1"
+
+  security-gate:
+    name: security-gate
+    if: always()
+    needs: [secrets, sast, dependencies, iac]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Evaluate results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          fail=0
+          for job in $(jq -r 'keys[]' <<<"${NEEDS}"); do
+            result=$(jq -r --arg j "$job" '.[$j].result' <<<"${NEEDS}")
+            printf '%-14s %s\n' "$job" "$result"
+            if [[ "$result" != "success" ]]; then
+              echo "::error title=security-gate::Stage '${job}' finished with '${result}'"
+              fail=1
+            fi
+          done
+          exit "$fail"

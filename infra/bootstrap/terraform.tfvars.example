@@ -1,0 +1,17 @@
+# Copy to terraform.tfvars (ignored by git) or pass with -var. Identifiers,
+# not secrets; the administrator applying bootstrap provides them (README §6.2).
+account_id   = "111122223333"
+region       = "ca-central-1"
+state_bucket = "tfstate-111122223333"
+
+# gh api repos/OWNER/REPO --jq '{owner: .owner.login, name: .name, owner_id: .owner.id, id: .id}'
+repository = {
+  owner    = "example-org"
+  name     = "example-app"
+  owner_id = 1000001
+  id       = 2000002
+}
+
+# subject_format     = "legacy" # repositories created before 2026-07-15 that did not opt in
+# required_approvals = 0        # a team of one
+# infrastructure_reviewers = { teams = [1234567] }
