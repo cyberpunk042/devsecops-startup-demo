@@ -3,12 +3,13 @@
 # This file adds scheduled *version updates* so fixes stay small and routine.
 version: 2
 updates:
-  - package-ecosystem: npm # repeat per ecosystem you use (pip, gomod, maven…)
-    directory: /
+  # No npm entry: this repository has no application code (TUTORIAL §2).
+  - package-ecosystem: terraform
+    directories: ["/infra", "/infra/bootstrap"]
     schedule: { interval: weekly, day: monday }
     cooldown: { default-days: 7 }
     groups:
-      minor-and-patch: { update-types: [minor, patch] }
+      providers: { patterns: ["*"] }
 
   - package-ecosystem: github-actions
     directory: /
